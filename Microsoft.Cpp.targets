@@ -1,0 +1,680 @@
+<!--
+***********************************************************************************************
+Microsoft.Cpp.targets  (Linux port)
+
+Linux-native replacement for the MSVC file of the same name.  A .vcxproj imports this file
+after Microsoft.Cpp.Default.props and Microsoft.Cpp.props.
+
+The Windows file is a thin entry point that imports Microsoft.Cpp.Current.targets,
+the platform/toolset targets, Microsoft.CppCommon.targets, Microsoft.CppBuild.targets and
+Microsoft.CppClean.targets.  This port keeps the same target names, properties and
+build order, but consolidates the implementation into one file because there is only
+one platform (x64) and one toolset (LinuxCl).
+
+Responsibilities kept from the Windows originals:
+  * Build / Rebuild / Clean and the standard step targets
+    (PrepareForBuild, ResolveReferences, BuildGenerateSources, BuildCompile, BuildLink);
+  * ClCompile / Link / Lib / CustomBuild / build-event targets;
+  * project-to-project references and GetTargetPath;
+  * the usual ItemsToBuild / AvailableItemName metadata;
+  * ForceImportBeforeCppTargets / ForceImportAfterCppTargets hooks.
+
+Windows-only behavior removed:
+  * Microsoft.Build.CppTasks.* managed tasks, tlogs and file trackers;
+  * Windows SDK / UCRT / MSVC runtime checks, manifests, resources, MIDL, BSCMAKE,
+    C++/CLI, WinRT, UWP and Windows Store deployment;
+  * design-time and NuGet/vcpkg integration.
+
+The compiler, linker and librarian are the tools named by CLToolExe/LinkToolExe/LibToolExe
+from Microsoft.Cpp.Default.props.  They are resolved from PATH.  cl is the MSVC-compatible
+wrapper in this repository; ar comes from binutils.
+
+Incremental compilation is based on source, header and project timestamps.  Header changes
+rebuild every translation unit that participates in the project, which is coarser than the
+MSVC file tracker but requires no tlog database.
+***********************************************************************************************
+-->
+
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" TreatAsLocalProperty="OutDir;IntDir">
+
+  <Import Condition="Exists('$(ForceImportBeforeCppTargets)')" Project="$(ForceImportBeforeCppTargets)" />
+  <Import Condition="Exists('$(_LinuxVCTargetsPath)ImportBefore/Targets')" Project="$(_LinuxVCTargetsPath)ImportBefore/Targets/*.targets" />
+
+  <!-- *******************************************************************************************
+       General properties
+       ******************************************************************************************* -->
+  <PropertyGroup>
+    <SolutionExt>.sln</SolutionExt>
+    <Language>C++</Language>
+    <DefaultLanguageSourceExtension>.cpp</DefaultLanguageSourceExtension>
+    <ManagedAssembly>false</ManagedAssembly>
+    <TargetRuntime>Native</TargetRuntime>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <_InvalidConfigurationWarning Condition="'$(_InvalidConfigurationWarning)' == ''">false</_InvalidConfigurationWarning>
+    <_BuildSuffix></_BuildSuffix>
+
+    <!-- The MSVC targets keep OutDir and IntDir ending in a slash. -->
+    <OutDir Condition="'$(OutDir)' != '' and !HasTrailingSlash('$(OutDir)')">$(OutDir)/</OutDir>
+    <IntDir Condition="'$(IntDir)' != '' and !HasTrailingSlash('$(IntDir)')">$(IntDir)/</IntDir>
+    <OutputPath>$(OutDir)</OutputPath>
+
+    <TLogLocation Condition="'$(TLogLocation)' == ''">$(IntDir)</TLogLocation>
+    <TrackFileAccess Condition="'$(TrackFileAccess)' == ''">false</TrackFileAccess>
+    <BuildProjectReferences Condition="'$(BuildProjectReferences)' == ''">true</BuildProjectReferences>
+    <BuildInParallel Condition="'$(BuildInParallel)' == ''">true</BuildInParallel>
+    <BuildType Condition="'$(BuildType)' == ''">Build</BuildType>
+    <_BuildActionType Condition="'$(_BuildActionType)' == ''">Build</_BuildActionType>
+  </PropertyGroup>
+
+  <!--
+    Target path.  This has to happen after the project's per-configuration
+    PropertyGroups, which override OutDir/IntDir after Microsoft.Cpp.props has
+    been imported.  An explicit TargetDir/TargetPath set by the project or on the
+    command line still wins.
+  -->
+  <PropertyGroup>
+    <TargetName Condition="'$(TargetName)' == ''">$(ProjectName)</TargetName>
+    <TargetDir Condition="'$(TargetDir)' == ''">$(OutDir)</TargetDir>
+    <TargetFileName Condition="'$(TargetFileName)' == '' and '$(TargetExt)' != ''">$(TargetName)$(TargetExt)</TargetFileName>
+    <TargetPath Condition="'$(TargetPath)' == '' and '$(TargetFileName)' != ''">$(TargetDir)$(TargetFileName)</TargetPath>
+  </PropertyGroup>
+
+  <!-- Tool paths: empty *ToolPath means "resolve from PATH". -->
+  <PropertyGroup>
+    <CLToolExe Condition="'$(CLToolExe)' == ''">cl</CLToolExe>
+    <LinkToolExe Condition="'$(LinkToolExe)' == ''">cl</LinkToolExe>
+    <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
+    <CLToolPath Condition="'$(CLToolPath)' != '' and !HasTrailingSlash('$(CLToolPath)')">$(CLToolPath)/</CLToolPath>
+    <LinkToolPath Condition="'$(LinkToolPath)' != '' and !HasTrailingSlash('$(LinkToolPath)')">$(LinkToolPath)/</LinkToolPath>
+    <LibToolPath Condition="'$(LibToolPath)' != '' and !HasTrailingSlash('$(LibToolPath)')">$(LibToolPath)/</LibToolPath>
+    <_CLTool>$(CLToolPath)$(CLToolExe)</_CLTool>
+    <_LinkTool>$(LinkToolPath)$(LinkToolExe)</_LinkTool>
+    <_LibTool>$(LibToolPath)$(LibToolExe)</_LibTool>
+  </PropertyGroup>
+
+  <!-- Standard step lists.  Projects may append to these before importing this file. -->
+  <PropertyGroup>
+    <BuildSteps Condition="'$(BuildSteps)' == ''">BuildGenerateSources;BuildCompile;BuildLink</BuildSteps>
+    <BuildDependsOn>
+      $(BuildDependsOn);
+      InitializeBuildStatus;
+      PrepareForBuild;
+      ResolveReferences;
+      $(BuildSteps);
+      AfterBuild;
+      IncrementalClean;
+      TlogCleanup;
+      FinalizeBuildStatus
+    </BuildDependsOn>
+
+    <RebuildDependsOn>
+      $(RebuildDependsOn);
+      _PrepareForRebuild;
+      Clean;
+      Build
+    </RebuildDependsOn>
+
+    <CleanDependsOn>
+      $(CleanDependsOn);
+      _PrepareForClean;
+      BeforeCppClean;
+      CoreCppClean;
+      AfterCppClean
+    </CleanDependsOn>
+
+    <PrepareForBuildDependsOn>
+      $(PrepareForBuildDependsOn);
+      SetBuildDefaultEnvironmentVariables;
+      SetUserMacroEnvironmentVariables;
+      _PrepareForBuild;
+      PrepareForReferenceResolution
+    </PrepareForBuildDependsOn>
+
+    <ResolveReferencesDependsOn Condition="'$(ResolveReferencesDependsOn)' == ''">ResolveProjectReferences</ResolveReferencesDependsOn>
+    <ComputeCompileInputsTargets Condition="'$(ComputeCompileInputsTargets)' == ''"></ComputeCompileInputsTargets>
+
+    <BuildGenerateSourcesDependsOn Condition="'$(BuildGenerateSourcesDependsOn)' == ''">PreBuildEvent;CustomBuild</BuildGenerateSourcesDependsOn>
+    <BuildCompileDependsOn Condition="'$(BuildCompileDependsOn)' == ''">ClCompile</BuildCompileDependsOn>
+    <BuildLinkDependsOn Condition="'$(BuildLinkDependsOn)' == ''">PreLinkEvent;Link;Lib;PostBuildEvent;CustomBuildStep;CopyFileToFolders</BuildLinkDependsOn>
+  </PropertyGroup>
+
+  <!-- *******************************************************************************************
+       Defaults for tool item metadata
+
+       Microsoft.Cpp.Common.props / the MSVC toolset props normally provide these.  An
+       ItemDefinitionGroup is applied to all items of the type, including items that were
+       created before this file was imported, while explicit item metadata and earlier item
+       definitions keep precedence.  The conditions therefore only fill in empty values.
+       ******************************************************************************************* -->
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <Optimization Condition="'%(ClCompile.Optimization)' == '' and ('$(Configuration)' == 'Debug' or '$(UseDebugLibraries)' == 'true')">Disabled</Optimization>
+      <Optimization Condition="'%(ClCompile.Optimization)' == ''">MaxSpeed</Optimization>
+      <WarningLevel Condition="'%(ClCompile.WarningLevel)' == ''">Level3</WarningLevel>
+      <DebugInformationFormat Condition="'%(ClCompile.DebugInformationFormat)' == '' and ('$(Configuration)' == 'Debug' or '$(UseDebugLibraries)' == 'true')">ProgramDatabase</DebugInformationFormat>
+      <RuntimeLibrary Condition="'%(ClCompile.RuntimeLibrary)' == '' and ('$(Configuration)' == 'Debug' or '$(UseDebugLibraries)' == 'true')">MultiThreadedDebugDLL</RuntimeLibrary>
+      <RuntimeLibrary Condition="'%(ClCompile.RuntimeLibrary)' == ''">MultiThreadedDLL</RuntimeLibrary>
+      <PrecompiledHeader Condition="'%(ClCompile.PrecompiledHeader)' == ''">NotUsing</PrecompiledHeader>
+      <ObjectFileName Condition="'%(ClCompile.ObjectFileName)' == ''">$(IntDir)</ObjectFileName>
+      <!-- ItemDefinitionGroup conditions cannot inspect metadata that is set directly
+           on items, so this default is unconditional.  It is only used by sources
+           whose PrecompiledHeader metadata is Create or Use. -->
+      <PrecompiledHeaderOutputFile Condition="'%(ClCompile.PrecompiledHeaderOutputFile)' == ''">$(IntDir)$(TargetName).pch</PrecompiledHeaderOutputFile>
+      <ConformanceMode Condition="'%(ClCompile.ConformanceMode)' == ''">true</ConformanceMode>
+      <TreatWarningAsError Condition="'%(ClCompile.TreatWarningAsError)' == ''">false</TreatWarningAsError>
+      <BufferSecurityCheck Condition="'%(ClCompile.BufferSecurityCheck)' == ''">true</BufferSecurityCheck>
+      <FunctionLevelLinking Condition="'%(ClCompile.FunctionLevelLinking)' == '' and '$(Configuration)' != 'Debug'">true</FunctionLevelLinking>
+      <IntrinsicFunctions Condition="'%(ClCompile.IntrinsicFunctions)' == '' and '$(Configuration)' != 'Debug'">true</IntrinsicFunctions>
+      <OmitFramePointers Condition="'%(ClCompile.OmitFramePointers)' == '' and '$(Configuration)' != 'Debug'">true</OmitFramePointers>
+      <ExceptionHandling Condition="'%(ClCompile.ExceptionHandling)' == ''">Sync</ExceptionHandling>
+      <MultiProcessorCompilation Condition="'%(ClCompile.MultiProcessorCompilation)' == ''">true</MultiProcessorCompilation>
+      <MinimalRebuild Condition="'%(ClCompile.MinimalRebuild)' == ''">false</MinimalRebuild>
+      <BrowseInformation Condition="'%(ClCompile.BrowseInformation)' == ''">false</BrowseInformation>
+      <EnableASAN Condition="'%(ClCompile.EnableASAN)' == '' and '$(EnableASAN)' == 'true'">true</EnableASAN>
+      <OpenMPSupport Condition="'%(ClCompile.OpenMPSupport)' == '' and '$(OpenMPSupport)' == 'true'">true</OpenMPSupport>
+    </ClCompile>
+
+    <Link>
+      <GenerateDebugInformation Condition="'%(Link.GenerateDebugInformation)' == '' and ('$(Configuration)' == 'Debug' or '$(UseDebugLibraries)' == 'true')">true</GenerateDebugInformation>
+      <SubSystem Condition="'%(Link.SubSystem)' == ''">Console</SubSystem>
+      <LinkTimeCodeGeneration Condition="'%(Link.LinkTimeCodeGeneration)' == '' and '$(WholeProgramOptimization)' == 'true'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+    </Link>
+
+    <Lib>
+    </Lib>
+  </ItemDefinitionGroup>
+
+  <!-- Normalize the object-file spelling.  Sources marked ExcludedFromBuild are skipped
+       when the compile and link item lists are materialized. -->
+  <ItemGroup>
+    <ClCompile Update="@(ClCompile)">
+      <ObjectFileName>$([System.String]::Copy('%(ClCompile.ObjectFileName)').Replace('\', '/').Trim(';'))</ObjectFileName>
+      <PrecompiledHeaderFile Condition="'%(ClCompile.PrecompiledHeaderFile)' != ''">$([System.String]::Copy('%(ClCompile.PrecompiledHeaderFile)').Replace('\', '/').Trim(';'))</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile Condition="'%(ClCompile.PrecompiledHeaderOutputFile)' != ''">$([System.String]::Copy('%(ClCompile.PrecompiledHeaderOutputFile)').Replace('\', '/').Trim(';'))</PrecompiledHeaderOutputFile>
+    </ClCompile>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClCompile Update="@(ClCompile)">
+      <ObjectFile Condition="HasTrailingSlash('%(ClCompile.ObjectFileName)')">%(ClCompile.ObjectFileName)%(ClCompile.Filename).obj</ObjectFile>
+      <ObjectFile Condition="'%(ClCompile.ObjectFile)' == ''">%(ClCompile.ObjectFileName)</ObjectFile>
+      <_ClOutputs>%(ClCompile.ObjectFile)</_ClOutputs>
+      <_ClOutputs Condition="'%(ClCompile.PrecompiledHeader)' == 'Create' and '%(ClCompile.PrecompiledHeaderOutputFile)' != ''">%(ClCompile.ObjectFile);%(ClCompile.PrecompiledHeaderOutputFile)</_ClOutputs>
+      <_ClInputs>%(ClCompile.FullPath)</_ClInputs>
+      <_ClInputs Condition="'%(ClCompile.PrecompiledHeader)' == 'Use' and '%(ClCompile.PrecompiledHeaderOutputFile)' != ''">%(ClCompile.FullPath);%(ClCompile.PrecompiledHeaderOutputFile)</_ClInputs>
+    </ClCompile>
+  </ItemGroup>
+
+  <!-- PCH creation has to happen before its first consumer.  Put the Create items first,
+       then the Use items, then ordinary sources. -->
+  <ItemGroup>
+    <_ClCompileOrdered Include="@(ClCompile->WithMetadataValue('PrecompiledHeader', 'Create'))" />
+    <_ClCompileOrdered Include="@(ClCompile->WithMetadataValue('PrecompiledHeader', 'Use'))" />
+    <_ClCompileOrdered Include="@(ClCompile->WithMetadataValue('PrecompiledHeader', 'NotUsing'))" />
+  </ItemGroup>
+
+  <!-- Build events and the custom build step are represented by items whose metadata comes
+       from the project's ItemDefinitionGroup.  Create the fallback items so that
+       %(PreBuildEvent.Command), %(PostBuildEvent.Command), etc. are always available. -->
+  <ItemGroup>
+    <PreBuildEvent Include="$(ProjectName)" Condition="'@(PreBuildEvent)' == ''" />
+    <PreLinkEvent Include="$(ProjectName)" Condition="'@(PreLinkEvent)' == ''" />
+    <PostBuildEvent Include="$(ProjectName)" Condition="'@(PostBuildEvent)' == ''" />
+    <CustomBuildStep Include="$(ProjectName)" Condition="'@(CustomBuildStep)' == ''" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvailableItemName Include="ClCompile">
+      <Targets>ClCompile</Targets>
+    </AvailableItemName>
+    <AvailableItemName Include="CustomBuild">
+      <Targets>CustomBuild</Targets>
+    </AvailableItemName>
+    <AvailableItemName Include="CopyFileToFolders">
+      <Targets>CopyFileToFolders</Targets>
+    </AvailableItemName>
+  </ItemGroup>
+
+  <!-- *******************************************************************************************
+       Build entry points
+       ******************************************************************************************* -->
+  <Target Name="Build"
+          Condition="'$(_InvalidConfigurationWarning)' != 'true'"
+          DependsOnTargets="$(BuildDependsOn)"
+          Returns="@(_BuildOutput)">
+    <ItemGroup>
+      <_BuildOutput Include="$(TargetPath)" Condition="'$(TargetPath)' != '' and '$(ConfigurationType)' != 'Utility' and Exists('$(TargetPath)')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="Rebuild"
+          Condition="'$(_InvalidConfigurationWarning)' != 'true'"
+          DependsOnTargets="$(RebuildDependsOn)"
+          Returns="@(_BuildOutput)">
+    <ItemGroup>
+      <_BuildOutput Include="$(TargetPath)" Condition="'$(TargetPath)' != '' and '$(ConfigurationType)' != 'Utility' and Exists('$(TargetPath)')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="Clean" DependsOnTargets="$(CleanDependsOn)" />
+
+  <Target Name="BeforeBuild" />
+  <Target Name="AfterBuild" />
+
+  <Target Name="BuildGenerateSources" DependsOnTargets="$(BuildGenerateSourcesDependsOn)" />
+  <Target Name="BuildCompile" DependsOnTargets="$(BuildCompileDependsOn)" />
+  <Target Name="BuildLink" DependsOnTargets="$(BuildLinkDependsOn)" />
+
+  <Target Name="InitializeBuildStatus" />
+  <Target Name="FinalizeBuildStatus" />
+  <Target Name="IncrementalClean" />
+  <Target Name="TlogCleanup" />
+
+  <Target Name="_PrepareForBuild">
+    <PropertyGroup>
+      <BuildType Condition="'$(BuildType)' == ''">Build</BuildType>
+      <_BuildActionType>Build</_BuildActionType>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="_PrepareForRebuild">
+    <PropertyGroup>
+      <ForceRebuild>true</ForceRebuild>
+      <_BuildActionType>Rebuild</_BuildActionType>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="_PrepareForClean">
+    <PropertyGroup>
+      <_BuildActionType>Clean</_BuildActionType>
+    </PropertyGroup>
+  </Target>
+
+  <!-- *******************************************************************************************
+       PrepareForBuild
+       ******************************************************************************************* -->
+  <Target Name="PrepareForBuild" DependsOnTargets="$(PrepareForBuildDependsOn)">
+    <MakeDir Directories="$(OutDir);$(IntDir);$(TLogLocation);$(TargetDir)" />
+
+    <ItemGroup>
+      <_ClObjectPath Include="@(_ClCompileOrdered->'%(ObjectFile)')" Condition="'%(_ClCompileOrdered.ObjectFile)' != ''" />
+      <_ClPchPath Include="@(_ClCompileOrdered->'%(PrecompiledHeaderOutputFile)')" Condition="'%(_ClCompileOrdered.PrecompiledHeaderOutputFile)' != ''" />
+    </ItemGroup>
+
+    <MakeDir Directories="@(_ClObjectPath->'%(RootDir)%(Directory)')" Condition="'@(_ClObjectPath)' != ''" />
+    <MakeDir Directories="@(_ClPchPath->'%(RootDir)%(Directory)')" Condition="'@(_ClPchPath)' != ''" />
+  </Target>
+
+  <Target Name="SetBuildDefaultEnvironmentVariables" />
+  <Target Name="SetUserMacroEnvironmentVariables" />
+  <Target Name="PrepareForReferenceResolution" />
+
+  <!-- *******************************************************************************************
+       References
+       ******************************************************************************************* -->
+  <Target Name="ResolveReferences" DependsOnTargets="$(ResolveReferencesDependsOn)" />
+
+  <Target Name="ResolveProjectReferences"
+          Condition="'@(ProjectReference)' != ''">
+    <MSBuild Condition="'$(BuildProjectReferences)' != 'false'"
+             Projects="@(ProjectReference)"
+             Targets="Build"
+             BuildInParallel="$(BuildInParallel)"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ResolvedProjectReferenceOutputs" />
+    </MSBuild>
+
+    <MSBuild Condition="'$(BuildProjectReferences)' == 'false'"
+             Projects="@(ProjectReference)"
+             Targets="GetTargetPath"
+             BuildInParallel="$(BuildInParallel)"
+             Properties="Configuration=$(Configuration);Platform=$(Platform)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ResolvedProjectReferenceOutputs" />
+    </MSBuild>
+
+    <ItemGroup>
+      <_ResolvedProjectReferencePaths Include="@(_ResolvedProjectReferenceOutputs->Distinct())" Condition="'@(_ResolvedProjectReferenceOutputs)' != ''" />
+      <_ResolvedProjectReferencePaths Remove="@(_ResolvedProjectReferencePaths)" Condition="'%(Extension)' == '.pdb' or '%(Extension)' == '.ilk' or '%(Extension)' == '.exp'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GetTargetPath"
+          DependsOnTargets="$(GetTargetPathDependsOn)"
+          Returns="@(_TargetPathItem)">
+    <ItemGroup>
+      <_TargetPathItem Include="$(TargetPath)" Condition="'$(TargetPath)' != ''" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="GetTargetPathWithTargetPlatformMoniker"
+          DependsOnTargets="GetTargetPath"
+          Returns="@(_TargetPathItem)" />
+
+  <Target Name="GetNativeManifest" Returns="@(ComputedApplicationManifest)" />
+
+  <Target Name="GetCopyToOutputDirectoryItems" Returns="@(_CopyToOutputDirectoryItems)">
+    <ItemGroup>
+      <_CopyToOutputDirectoryItems Include="@(CopyFileToFolders)" />
+      <_CopyToOutputDirectoryItems Include="@(Content)" Condition="'%(Content.CopyToOutputDirectory)' != ''" />
+    </ItemGroup>
+  </Target>
+
+  <!-- *******************************************************************************************
+       Compilation
+       ******************************************************************************************* -->
+  <Target Name="ComputeCLOutputs" DependsOnTargets="$(ComputeCompileInputsTargets)">
+    <ItemGroup>
+      <Obj Include="@(_ClCompileOrdered->'%(ObjectFile)')"
+           Condition="'%(_ClCompileOrdered.ObjectFile)' != '' and '%(_ClCompileOrdered.ExcludedFromBuild)' != 'true'" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ClCompile"
+          Condition="'@(_ClCompileOrdered)' != ''"
+          DependsOnTargets="ComputeCLOutputs;$(ClCompileDependsOn)"
+          Inputs="%(_ClCompileOrdered._ClInputs);@(ClInclude);$(MSBuildProjectFile);$(MSBuildAllProjects)"
+          Outputs="%(_ClCompileOrdered._ClOutputs)">
+
+    <Message Importance="high" Text="%(_ClCompileOrdered.Identity)" Condition="'%(_ClCompileOrdered.ExcludedFromBuild)' != 'true'" />
+
+    <PropertyGroup>
+      <_ClCmd>"$(_CLTool)" /nologo /c /Fo"%(_ClCompileOrdered.ObjectFile)"</_ClCmd>
+
+      <!-- Language selection; keep this next to the source name. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.CompileAs)' == 'CompileAsC'">$(_ClCmd) /TC</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.CompileAs)' == 'CompileAsCpp'">$(_ClCmd) /TP</_ClCmd>
+
+      <!-- Precompiled headers. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.PrecompiledHeader)' == 'Create' and '%(_ClCompileOrdered.PrecompiledHeaderFile)' != ''">$(_ClCmd) /Yc"%(_ClCompileOrdered.PrecompiledHeaderFile)"</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.PrecompiledHeader)' == 'Create' and '%(_ClCompileOrdered.PrecompiledHeaderFile)' == ''">$(_ClCmd) /Yc</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.PrecompiledHeader)' == 'Use' and '%(_ClCompileOrdered.PrecompiledHeaderFile)' != ''">$(_ClCmd) /Yu"%(_ClCompileOrdered.PrecompiledHeaderFile)"</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.PrecompiledHeader)' == 'Use' and '%(_ClCompileOrdered.PrecompiledHeaderFile)' == ''">$(_ClCmd) /Yu</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.PrecompiledHeaderOutputFile)' != '' and ('%(_ClCompileOrdered.PrecompiledHeader)' == 'Create' or '%(_ClCompileOrdered.PrecompiledHeader)' == 'Use')">$(_ClCmd) /Fp"%(_ClCompileOrdered.PrecompiledHeaderOutputFile)"</_ClCmd>
+
+      <!-- Include paths, definitions and forced includes.  Backslashes from Windows projects
+           are translated to the Linux separator; semicolons separate the list entries. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.AdditionalIncludeDirectories)' != ''">$(_ClCmd) /I"$([System.String]::Copy('%(_ClCompileOrdered.AdditionalIncludeDirectories)').Replace('\', '/').Trim(';').Trim(';').Replace(';', '" /I"'))"</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.PreprocessorDefinitions)' != ''">$(_ClCmd) /D"$([System.String]::Copy('%(_ClCompileOrdered.PreprocessorDefinitions)').Replace(';;', ';').Replace(';;', ';').Trim(';').Replace(';', '" /D"'))"</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.UndefinePreprocessorDefinitions)' != ''">$(_ClCmd) /U"$([System.String]::Copy('%(_ClCompileOrdered.UndefinePreprocessorDefinitions)').Trim(';').Replace(';', '" /U"'))"</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.ForcedIncludeFiles)' != ''">$(_ClCmd) /FI"$([System.String]::Copy('%(_ClCompileOrdered.ForcedIncludeFiles)').Replace('\', '/').Trim(';').Trim(';').Replace(';', '" /FI"'))"</_ClCmd>
+
+      <!-- Optimization and code generation. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.Optimization)' == 'Disabled'">$(_ClCmd) /Od</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Optimization)' == 'MinSpace'">$(_ClCmd) /O1</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Optimization)' == 'MaxSpeed'">$(_ClCmd) /O2</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Optimization)' == 'Full'">$(_ClCmd) /Ox</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.FavorSizeOrSpeed)' == 'Size'">$(_ClCmd) /Os</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.FavorSizeOrSpeed)' == 'Speed'">$(_ClCmd) /Ot</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WholeProgramOptimization)' == 'true' or '$(WholeProgramOptimization)' == 'true'">$(_ClCmd) /GL</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.FunctionLevelLinking)' == 'true'">$(_ClCmd) /Gy</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.IntrinsicFunctions)' == 'true'">$(_ClCmd) /Oi</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.OmitFramePointers)' == 'true'">$(_ClCmd) /Oy</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.OmitFramePointers)' == 'false'">$(_ClCmd) /Oy-</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.BufferSecurityCheck)' == 'true'">$(_ClCmd) /GS</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.BufferSecurityCheck)' == 'false'">$(_ClCmd) /GS-</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.SDLCheck)' == 'true'">$(_ClCmd) /sdl</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.RuntimeLibrary)' == 'MultiThreaded'">$(_ClCmd) /MT</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.RuntimeLibrary)' == 'MultiThreadedDebug'">$(_ClCmd) /MTd</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.RuntimeLibrary)' == 'MultiThreadedDLL'">$(_ClCmd) /MD</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.RuntimeLibrary)' == 'MultiThreadedDebugDLL'">$(_ClCmd) /MDd</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.ExceptionHandling)' == 'Sync' and '%(_ClCompileOrdered.Extension)' != '.c'">$(_ClCmd) /EHsc</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.ExceptionHandling)' == 'Async' and '%(_ClCompileOrdered.Extension)' != '.c'">$(_ClCmd) /EHa</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.ExceptionHandling)' == 'false' and '%(_ClCompileOrdered.Extension)' != '.c'">$(_ClCmd) /GX-</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.RTTI)' == 'true'">$(_ClCmd) /GR</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.RTTI)' == 'false'">$(_ClCmd) /GR-</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.FloatingPointModel)' == 'Fast'">$(_ClCmd) /fp:fast</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.FloatingPointModel)' == 'Strict'">$(_ClCmd) /fp:strict</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.FloatingPointModel)' == 'Precise'">$(_ClCmd) /fp:precise</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableEnhancedInstructionSet)' == 'StreamingSIMDExtensions'">$(_ClCmd) /arch:SSE2</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableEnhancedInstructionSet)' == 'AdvancedVectorExtensions'">$(_ClCmd) /arch:AVX</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableEnhancedInstructionSet)' == 'AdvancedVectorExtensions2'">$(_ClCmd) /arch:AVX2</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableEnhancedInstructionSet)' == 'AdvancedVectorExtensions512'">$(_ClCmd) /arch:AVX512</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.CallingConvention)' == 'Cdecl'">$(_ClCmd) /Gd</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.CallingConvention)' == 'FastCall'">$(_ClCmd) /Gr</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.CallingConvention)' == 'StdCall'">$(_ClCmd) /Gz</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.StructMemberAlignment)' == '1Byte'">$(_ClCmd) /Zp1</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.StructMemberAlignment)' == '2Bytes'">$(_ClCmd) /Zp2</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.StructMemberAlignment)' == '4Bytes'">$(_ClCmd) /Zp4</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.StructMemberAlignment)' == '8Bytes'">$(_ClCmd) /Zp8</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.StructMemberAlignment)' == '16Bytes'">$(_ClCmd) /Zp16</_ClCmd>
+
+      <!-- Warnings, debug information and language conformance. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'TurnOffAllWarnings'">$(_ClCmd) /W0</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'Level1'">$(_ClCmd) /W1</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'Level2'">$(_ClCmd) /W2</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'Level3'">$(_ClCmd) /W3</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'Level4'">$(_ClCmd) /W4</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.WarningLevel)' == 'EnableAllWarnings'">$(_ClCmd) /Wall</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.TreatWarningAsError)' == 'true'">$(_ClCmd) /WX</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.TreatWarningAsError)' == 'false'">$(_ClCmd) /WX-</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.DisableSpecificWarnings)' != ''">$(_ClCmd) /wd$([System.String]::Copy('%(_ClCompileOrdered.DisableSpecificWarnings)').Trim(';').Replace(';', ' /wd'))</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.TreatSpecificWarningsAsErrors)' != ''">$(_ClCmd) /we$([System.String]::Copy('%(_ClCompileOrdered.TreatSpecificWarningsAsErrors)').Trim(';').Replace(';', ' /we'))</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.DebugInformationFormat)' == 'OldStyle'">$(_ClCmd) /Z7</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.DebugInformationFormat)' == 'Embedded'">$(_ClCmd) /Z7</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.DebugInformationFormat)' == 'ProgramDatabase'">$(_ClCmd) /Zi</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.DebugInformationFormat)' == 'EditAndContinue'">$(_ClCmd) /Zi</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.ConformanceMode)' == 'true'">$(_ClCmd) /permissive-</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.ConformanceMode)' == 'false'">$(_ClCmd) /permissive</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.DisableLanguageExtensions)' == 'true'">$(_ClCmd) /Za</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.UseStandardPreprocessor)' == 'true'">$(_ClCmd) /Zc:preprocessor</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.TreatWChar_tAsBuiltInType)' == 'false'">$(_ClCmd) /Zc:wchar_t-</_ClCmd>
+
+      <!-- /std: is language-specific: MSVC applies LanguageStandard only to C++
+           translation units and LanguageStandard_C only to C ones.  Passing a
+           C++ standard for a .c file (or a C standard for a .cpp file) makes the
+           clang-based cl driver fail, so keep the two lists separate. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpp14'">$(_ClCmd) /std:c++14</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpp17'">$(_ClCmd) /std:c++17</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpp20'">$(_ClCmd) /std:c++20</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpp23'">$(_ClCmd) /std:c++23</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpp23preview'">$(_ClCmd) /std:c++23preview</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' != '.c' and '%(_ClCompileOrdered.LanguageStandard)' == 'stdcpplatest'">$(_ClCmd) /std:c++latest</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' == '.c' and '%(_ClCompileOrdered.LanguageStandard_C)' == 'stdc11'">$(_ClCmd) /std:c11</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' == '.c' and '%(_ClCompileOrdered.LanguageStandard_C)' == 'stdc17'">$(_ClCmd) /std:c17</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.Extension)' == '.c' and '%(_ClCompileOrdered.LanguageStandard_C)' == 'stdclatest'">$(_ClCmd) /std:clatest</_ClCmd>
+
+      <_ClCmd Condition="'%(_ClCompileOrdered.ShowIncludes)' == 'true'">$(_ClCmd) /showIncludes</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.OpenMPSupport)' == 'true'">$(_ClCmd) /openmp</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableASAN)' == 'true'">$(_ClCmd) /fsanitize=address</_ClCmd>
+      <_ClCmd Condition="'%(_ClCompileOrdered.EnableFuzzer)' == 'true'">$(_ClCmd) /fsanitize=fuzzer</_ClCmd>
+
+      <!-- User options are appended last so they can override the generated switches. -->
+      <_ClCmd Condition="'%(_ClCompileOrdered.AdditionalOptions)' != ''">$(_ClCmd) $([System.String]::Copy('%(_ClCompileOrdered.AdditionalOptions)').Trim(';').Replace(';', ' '))</_ClCmd>
+
+      <_ClCmd>$(_ClCmd) "%(_ClCompileOrdered.FullPath)"</_ClCmd>
+    </PropertyGroup>
+
+    <Exec Command="$(_ClCmd)" WorkingDirectory="$(ProjectDir)" Condition="'%(_ClCompileOrdered.ExcludedFromBuild)' != 'true'" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       Link
+       ******************************************************************************************* -->
+  <Target Name="ComputeLinkInputs" DependsOnTargets="ComputeCLOutputs;ResolveReferences">
+    <ItemGroup>
+      <Link Include="@(Obj)" Condition="'%(Obj.LinkCompiled)' != 'false'" />
+      <Link Include="@(_ResolvedProjectReferencePaths)" Condition="'%(Extension)' != '.dll' and '%(Extension)' != '.exe'" />
+      <Link Include="$(MSBuildProjectFile)" Condition="'@(Link)' == ''">
+        <Temp>true</Temp>
+      </Link>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="ComputeLinkDependencies" DependsOnTargets="ComputeLinkInputs">
+    <ItemGroup>
+      <_LinkDependencyRaw Include="%(Link.AdditionalDependencies)" Condition="'%(Link.AdditionalDependencies)' != ''" />
+      <_LinkDependencies Include="@(_LinkDependencyRaw->Distinct())" Condition="'@(_LinkDependencyRaw)' != ''" />
+      <_LinkDependencyFiles Include="@(_LinkDependencies)" Condition="'%(Extension)' != ''" />
+
+      <_ProjectRefDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(Extension)' == '.dll'" />
+      <_ProjectRefLibDirRaw Include="@(_ProjectRefDll->'%(RootDir)%(Directory)')" />
+      <_ProjectRefLibDir Include="@(_ProjectRefLibDirRaw->Distinct())" />
+      <_ProjectRefLibNameRaw Include="@(_ProjectRefDll->'-l:%(Filename)%(Extension)')" />
+      <_ProjectRefLibName Include="@(_ProjectRefLibNameRaw->Distinct())" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="Link"
+          Condition="'$(ConfigurationType)' == 'Application' or '$(ConfigurationType)' == 'DynamicLibrary'"
+          DependsOnTargets="ComputeLinkDependencies;$(LinkDependsOn)"
+          Inputs="@(Link);@(_LinkDependencyFiles);@(_ProjectRefDll);$(MSBuildProjectFile);$(MSBuildAllProjects)"
+          Outputs="$(TargetPath)">
+
+    <PropertyGroup>
+      <_LinkCmd>"$(_LinkTool)" /nologo /Fe"$(TargetPath)" /link</_LinkCmd>
+      <_LinkCmd Condition="'$(ConfigurationType)' == 'DynamicLibrary'">$(_LinkCmd) /DLL</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.GenerateDebugInformation)' == 'true'">$(_LinkCmd) /DEBUG</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.LinkTimeCodeGeneration)' != '' or '$(WholeProgramOptimization)' == 'true'">$(_LinkCmd) /LTCG</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.EntryPointSymbol)' != ''">$(_LinkCmd) /ENTRY:"%(Link.EntryPointSymbol)"</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.IgnoreAllDefaultLibraries)' == 'true'">$(_LinkCmd) /NODEFAULTLIB</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.ForceSymbolReferences)' != ''">$(_LinkCmd) /INCLUDE:"$([System.String]::Copy('%(Link.ForceSymbolReferences)').Trim(';').Replace(';', '" /INCLUDE:"'))"</_LinkCmd>
+      <_LinkCmd Condition="'%(Link.AdditionalLibraryDirectories)' != ''">$(_LinkCmd) /LIBPATH:"$([System.String]::Copy('%(Link.AdditionalLibraryDirectories)').Replace('\', '/').Trim(';').Trim(';').Replace(';', '" /LIBPATH:"'))"</_LinkCmd>
+      <_LinkCmd Condition="'@(_ProjectRefLibDir)' != ''">$(_LinkCmd) @(_ProjectRefLibDir->'-L&quot;%(Identity)&quot;', ' ')</_LinkCmd>
+      <_LinkCmd Condition="'@(_ProjectRefLibName)' != ''">$(_LinkCmd) @(_ProjectRefLibName->'&quot;%(Identity)&quot;', ' ')</_LinkCmd>
+
+      <_AnyASAN Condition="'$(EnableASAN)' == 'true' or '@(ClCompile->AnyHaveMetadataValue('EnableASAN', 'true'))' == 'true'">true</_AnyASAN>
+      <_AnyFuzzer Condition="'$(EnableFuzzer)' == 'true' or '@(ClCompile->AnyHaveMetadataValue('EnableFuzzer', 'true'))' == 'true'">true</_AnyFuzzer>
+      <_AnyOpenMP Condition="'$(OpenMPSupport)' == 'true' or '@(ClCompile->AnyHaveMetadataValue('OpenMPSupport', 'true'))' == 'true'">true</_AnyOpenMP>
+      <_LinkCmd Condition="'$(_AnyASAN)' == 'true'">$(_LinkCmd) -fsanitize=address</_LinkCmd>
+      <_LinkCmd Condition="'$(_AnyFuzzer)' == 'true'">$(_LinkCmd) -fsanitize=fuzzer</_LinkCmd>
+      <_LinkCmd Condition="'$(_AnyOpenMP)' == 'true'">$(_LinkCmd) -fopenmp</_LinkCmd>
+
+      <_LinkCmd Condition="'%(Link.AdditionalOptions)' != ''">$(_LinkCmd) $([System.String]::Copy('%(Link.AdditionalOptions)').Trim(';').Replace(';', ' '))</_LinkCmd>
+      <_LinkDependencyText>@(_LinkDependencies->'&quot;%(Identity)&quot;', ' ')</_LinkDependencyText>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <_RealLinkInput Include="@(Link)" Condition="'%(Link.Temp)' != 'true'" />
+    </ItemGroup>
+
+    <PropertyGroup>
+      <_RealLinkInputText>@(_RealLinkInput->'&quot;%(FullPath)&quot;', ' ')</_RealLinkInputText>
+    </PropertyGroup>
+
+    <Error Condition="'@(_RealLinkInput)' == '' and '@(_LinkDependencies)' == ''"
+           Text="Link: no input files for $(TargetPath)." />
+
+    <Message Importance="high" Text="$(TargetPath)" />
+    <Exec Command="$(_LinkCmd) $(_RealLinkInputText) $(_LinkDependencyText)"
+          WorkingDirectory="$(ProjectDir)" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       Static library
+       ******************************************************************************************* -->
+  <Target Name="ComputeLibInputs" DependsOnTargets="ComputeCLOutputs">
+    <ItemGroup>
+      <Lib Include="@(Obj)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="Lib"
+          Condition="'$(ConfigurationType)' == 'StaticLibrary'"
+          DependsOnTargets="ComputeLibInputs;$(LibDependsOn)"
+          Inputs="@(Lib)"
+          Outputs="$(TargetPath)">
+
+    <Message Importance="high" Text="$(TargetPath)" />
+    <Delete Files="$(TargetPath)" ContinueOnError="true" />
+    <Exec Command="&quot;$(_LibTool)&quot; rcs &quot;$(TargetPath)&quot; @(Lib->'&quot;%(FullPath)&quot;', ' ')" WorkingDirectory="$(ProjectDir)" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       Build events and custom build steps
+       ******************************************************************************************* -->
+  <Target Name="PreBuildEvent" Condition="'$(PreBuildEventUseInBuild)' != 'false'">
+    <PropertyGroup>
+      <_PreBuildEventCommand>%(PreBuildEvent.Command)</_PreBuildEventCommand>
+      <_PreBuildEventCommand Condition="'$(_PreBuildEventCommand)' == ''">$(PreBuildEventCommand)</_PreBuildEventCommand>
+    </PropertyGroup>
+    <Message Text="%(PreBuildEvent.Message)" Condition="'%(PreBuildEvent.Message)' != '' and '$(_PreBuildEventCommand)' != ''" Importance="high" />
+    <Exec Command="$(_PreBuildEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreBuildEventCommand)' != ''" />
+  </Target>
+
+  <Target Name="PreLinkEvent" Condition="'$(PreLinkEventUseInBuild)' != 'false'">
+    <PropertyGroup>
+      <_PreLinkEventCommand>%(PreLinkEvent.Command)</_PreLinkEventCommand>
+      <_PreLinkEventCommand Condition="'$(_PreLinkEventCommand)' == ''">$(PreLinkEventCommand)</_PreLinkEventCommand>
+    </PropertyGroup>
+    <Message Text="%(PreLinkEvent.Message)" Condition="'%(PreLinkEvent.Message)' != '' and '$(_PreLinkEventCommand)' != ''" Importance="high" />
+    <Exec Command="$(_PreLinkEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreLinkEventCommand)' != ''" />
+  </Target>
+
+  <Target Name="PostBuildEvent" Condition="'$(PostBuildEventUseInBuild)' != 'false'">
+    <PropertyGroup>
+      <_PostBuildEventCommand>%(PostBuildEvent.Command)</_PostBuildEventCommand>
+      <_PostBuildEventCommand Condition="'$(_PostBuildEventCommand)' == ''">$(PostBuildEventCommand)</_PostBuildEventCommand>
+    </PropertyGroup>
+    <Message Text="%(PostBuildEvent.Message)" Condition="'%(PostBuildEvent.Message)' != '' and '$(_PostBuildEventCommand)' != ''" Importance="high" />
+    <Exec Command="$(_PostBuildEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PostBuildEventCommand)' != ''" />
+  </Target>
+
+  <Target Name="CustomBuild"
+          Condition="'@(CustomBuild)' != ''"
+          Inputs="%(CustomBuild.FullPath);%(CustomBuild.AdditionalInputs)"
+          Outputs="%(CustomBuild.Outputs)">
+    <Message Text="%(CustomBuild.Message)" Condition="'%(CustomBuild.Message)' != '' and '%(CustomBuild.ExcludedFromBuild)' != 'true'" Importance="high" />
+    <Exec Command="%(CustomBuild.Command)$(_BuildSuffix)"
+          WorkingDirectory="$(ProjectDir)"
+          Condition="'%(CustomBuild.Command)' != '' and '%(CustomBuild.ExcludedFromBuild)' != 'true'" />
+  </Target>
+
+  <Target Name="CustomBuildStep" Condition="'@(CustomBuildStep)' != ''">
+    <PropertyGroup>
+      <_CustomBuildStepCommand>%(CustomBuildStep.Command)</_CustomBuildStepCommand>
+    </PropertyGroup>
+    <Message Text="%(CustomBuildStep.Message)" Condition="'%(CustomBuildStep.Message)' != '' and '$(_CustomBuildStepCommand)' != ''" Importance="high" />
+    <Exec Command="$(_CustomBuildStepCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_CustomBuildStepCommand)' != ''" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       Clean
+       ******************************************************************************************* -->
+  <Target Name="BeforeCppClean" />
+  <Target Name="AfterCppClean" />
+
+  <Target Name="CoreCppClean">
+    <ItemGroup>
+      <_CleanObj Include="@(ClCompile->'%(ObjectFile)')" Condition="'%(ClCompile.ObjectFile)' != ''" />
+      <_CleanPch Include="@(ClCompile->'%(PrecompiledHeaderOutputFile)')" Condition="'%(ClCompile.PrecompiledHeaderOutputFile)' != ''" />
+    </ItemGroup>
+
+    <Delete Files="@(_CleanObj);@(_CleanPch);$(TargetPath);$(TargetPath).pdb;$(TargetPath).ilk" ContinueOnError="true" />
+    <Delete Files="$(TargetDir)$(TargetName).pdb;$(TargetDir)$(TargetName).ilk;$(TargetDir)$(TargetName).exp;$(TargetDir)$(TargetName).lib" ContinueOnError="true" Condition="'$(TargetDir)' != ''" />
+
+    <RemoveDir Directories="$(IntDir);$(TLogLocation)" ContinueOnError="true"
+               Condition="'$(IntDir)' != '' and '$(IntDir)' != '$(ProjectDir)' and '$(IntDir)' != '$(OutDir)'" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       CopyFileToFolders (used by solution builds and some project templates)
+       ******************************************************************************************* -->
+  <Target Name="CopyFileToFolders" Condition="'@(CopyFileToFolders)' != ''">
+    <Copy SourceFiles="@(CopyFileToFolders)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="'%(CopyFileToFolders.Link)' == ''" />
+    <Copy SourceFiles="@(CopyFileToFolders)"
+          DestinationFiles="@(CopyFileToFolders->'$(OutDir)%(Link)')"
+          SkipUnchangedFiles="true"
+          Condition="'%(CopyFileToFolders.Link)' != ''" />
+  </Target>
+
+  <!-- *******************************************************************************************
+       Optional platform / toolset target extensions.
+       Microsoft.Cpp.props probes Platforms/<Platform>/Platform.targets and
+       Platforms/<Platform>/PlatformToolsets/<Toolset>/Toolset.targets.  Importing them
+       after the built-in targets lets a custom toolset add to or override the definitions.
+       ******************************************************************************************* -->
+  <Import Condition="Exists('$(_PlatformTargets)')" Project="$(_PlatformTargets)" />
+  <Import Condition="!Exists('$(_PlatformTargets)') and Exists('$(_ToolsetTargetsPath)')" Project="$(_ToolsetTargetsPath)" />
+
+  <Import Condition="Exists('$(_LinuxVCTargetsPath)ImportAfter/Targets')" Project="$(_LinuxVCTargetsPath)ImportAfter/Targets/*.targets" />
+  <Import Condition="Exists('$(ForceImportAfterCppTargets)')" Project="$(ForceImportAfterCppTargets)" />
+
+</Project>

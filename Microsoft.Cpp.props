@@ -1,0 +1,148 @@
+<!--
+***********************************************************************************************
+Microsoft.Cpp.props  (Linux port)
+
+Linux-native replacement for the MSVC file of the same name.  A .vcxproj imports
+this file after its Configuration property groups and before Microsoft.Cpp.targets.
+
+Responsibilities kept from the Windows original:
+  * the ForceImportBeforeCppProps / ForceImportAfterCppProps hooks;
+  * PlatformToolset selection and toolset normalization;
+  * locating and importing the platform and toolset props;
+  * establishing ConfigurationType-dependent output properties.
+
+Windows-only behavior removed:
+  * Visual Studio / registry toolset discovery and redirection;
+  * vcpkg artifacts and C++/CLI package-reference integration;
+  * UWP / Windows Store application settings;
+  * Windows SDK, UCRT and MSVC runtime paths.
+
+Only the LinuxCl toolset is provided by this tree.  Windows toolset names
+(v90 ... v145, ClangCl, Llvm_ClangCl_*) are aliased to LinuxCl so existing
+.vcxproj files do not have to be rewritten.  An unknown PlatformToolset is
+left unchanged, which allows a user-supplied toolset to be placed under
+Platforms/<Platform>/PlatformToolsets/<name>/.
+
+The compiler and linker are the MSVC-compatible cl driver from PATH.  This
+file intentionally does not define IncludePath or LibraryPath: clang uses the
+host Linux headers and libraries, and projects add their own via /I and /LIBPATH.
+***********************************************************************************************
+-->
+
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <Import Condition="Exists('$(ForceImportBeforeCppProps)')" Project="$(ForceImportBeforeCppProps)" />
+
+  <!--
+    Toolset selection.  Default.props already supplies LinuxCl, but a project or
+    a platform props file may have replaced DefaultPlatformToolset in the
+    meantime, so establish both values again.
+  -->
+  <PropertyGroup>
+    <DefaultPlatformToolset Condition="'$(DefaultPlatformToolset)' == ''">LinuxCl</DefaultPlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">$(DefaultPlatformToolset)</PlatformToolset>
+    <_OriginalPlatformToolset Condition="'$(PlatformToolset)' != '' and '$(PlatformToolset)' != 'LinuxCl'">$(PlatformToolset)</_OriginalPlatformToolset>
+  </PropertyGroup>
+
+  <!--
+    Alias the Windows C++ toolsets to LinuxCl.  v9* covers v90; v1* covers
+    v100, v110, v120, v140, v141, v142, v143 and v145 (including their _xp and
+    _clang variants).  Editor-driven values such as ClangCl and LLVM are also
+    accepted.
+  -->
+  <PropertyGroup>
+    <PlatformToolset Condition="$([System.String]::Copy('$(PlatformToolset)').StartsWith('v9'))">LinuxCl</PlatformToolset>
+    <PlatformToolset Condition="$([System.String]::Copy('$(PlatformToolset)').StartsWith('v1'))">LinuxCl</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)' == 'ClangCl' or '$(PlatformToolset)' == 'LLVM'">LinuxCl</PlatformToolset>
+    <PlatformToolset Condition="$([System.String]::Copy('$(PlatformToolset)').StartsWith('Llvm_ClangCl'))">LinuxCl</PlatformToolset>
+  </PropertyGroup>
+
+  <!--
+    Toolset and platform locations.  The layout matches the MSVC one:
+      Platforms/<Platform>/Platform.props
+      Platforms/<Platform>/PlatformToolsets/<Toolset>/Toolset.props
+  -->
+  <PropertyGroup>
+    <_RelativeToolsetFolder>$(_RelativePlatformFolder)PlatformToolsets/$(PlatformToolset)/</_RelativeToolsetFolder>
+
+    <_PlatformProps>$(_LinuxVCTargetsPath)$(_RelativePlatformFolder)Platform.props</_PlatformProps>
+    <_PlatformTargets>$(_LinuxVCTargetsPath)$(_RelativePlatformFolder)Platform.targets</_PlatformTargets>
+    <_ToolsetPropsPath>$(_LinuxVCTargetsPath)$(_RelativeToolsetFolder)Toolset.props</_ToolsetPropsPath>
+    <_ToolsetTargetsPath>$(_LinuxVCTargetsPath)$(_RelativeToolsetFolder)Toolset.targets</_ToolsetTargetsPath>
+
+    <PlatformPropsFound Condition="Exists('$(_PlatformProps)')">true</PlatformPropsFound>
+    <PlatformTargetsFound Condition="Exists('$(_PlatformTargets)')">true</PlatformTargetsFound>
+    <ToolsetPropsFound Condition="Exists('$(_ToolsetPropsPath)')">true</ToolsetPropsFound>
+    <ToolsetTargetsFound Condition="Exists('$(_ToolsetTargetsPath)')">true</ToolsetTargetsFound>
+    <_ToolsetFound Condition="'$(ToolsetPropsFound)' == 'true' and '$(ToolsetTargetsFound)' == 'true'">true</_ToolsetFound>
+
+    <VCTargetsPathEffective>$(_LinuxVCTargetsPath)</VCTargetsPathEffective>
+    <PlatformToolsetVersion Condition="'$(PlatformToolsetVersion)' == ''">$(PlatformToolset)</PlatformToolsetVersion>
+  </PropertyGroup>
+
+  <!--
+    Platform.props is expected to import Toolset.props, exactly as in the MSVC
+    layout.  When this tree has no platform layer yet, import Toolset.props
+    directly so a bare LinuxCl toolset still works.
+  -->
+  <Import Condition="Exists('$(_PlatformProps)')" Project="$(_PlatformProps)" />
+  <Import Condition="!Exists('$(_PlatformProps)') and Exists('$(_ToolsetPropsPath)')" Project="$(_ToolsetPropsPath)" />
+
+  <!--
+    ConfigurationType is set by the project before this import, so this is the
+    right place to derive the output kind.  Extensions follow the artifacts
+    produced on Linux: ELF executables and shared objects keep the cl-style
+    .exe/.dll names, while static libraries are GNU ar archives (.a).
+  -->
+  <PropertyGroup Condition="'$(ConfigurationType)' == 'Application'">
+    <LinkCompiled Condition="'$(LinkCompiled)' == ''">true</LinkCompiled>
+    <TargetExt Condition="'$(TargetExt)' == ''">.exe</TargetExt>
+    <OutputType Condition="'$(OutputType)' == ''">exe</OutputType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(ConfigurationType)' == 'DynamicLibrary'">
+    <LinkCompiled Condition="'$(LinkCompiled)' == ''">true</LinkCompiled>
+    <TargetExt Condition="'$(TargetExt)' == ''">.dll</TargetExt>
+    <OutputType Condition="'$(OutputType)' == ''">library</OutputType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(ConfigurationType)' == 'StaticLibrary'">
+    <LibCompiled Condition="'$(LibCompiled)' == ''">true</LibCompiled>
+    <TargetExt Condition="'$(TargetExt)' == ''">.a</TargetExt>
+    <OutputType Condition="'$(OutputType)' == ''">staticlibrary</OutputType>
+  </PropertyGroup>
+
+  <!--
+    Character set.  The Windows originals live in Microsoft.Cpp.unicodesupport.props
+    and Microsoft.Cpp.MultiByteCharSupport.props, which Microsoft.Cpp.Common.props
+    imports.  Only ClCompile matters here because this tree has no resource compiler.
+  -->
+  <ItemDefinitionGroup Condition="'$(CharacterSet)' == 'Unicode'">
+    <ClCompile>
+      <PreprocessorDefinitions>_UNICODE;UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(CharacterSet)' == 'MultiByte'">
+    <ClCompile>
+      <PreprocessorDefinitions>_MBCS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <PropertyGroup>
+    <TargetName Condition="'$(TargetName)' == ''">$(ProjectName)</TargetName>
+
+    <!--
+      TargetDir, TargetFileName and TargetPath are derived in Microsoft.Cpp.targets.
+      A .vcxproj defines OutDir and IntDir after importing this file, so computing
+      the target path here would freeze the default OutDir and ignore the project.
+    -->
+
+    <!-- The cl wrapper always performs a full link, so incremental linking is only a tracking hint. -->
+    <LinkIncremental Condition="'$(LinkIncremental)' == '' and '$(Configuration)' == 'Debug'">true</LinkIncremental>
+    <LinkIncremental Condition="'$(LinkIncremental)' == ''">false</LinkIncremental>
+  </PropertyGroup>
+
+  <Import Condition="Exists('$(ForceImportAfterCppProps)')" Project="$(ForceImportAfterCppProps)" />
+
+</Project>

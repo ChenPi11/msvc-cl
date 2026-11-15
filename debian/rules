@@ -1,0 +1,16 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	# Nothing to configure.
+
+override_dh_auto_build:
+	# Nothing to build; cl is a shell script and the MSBuild files are data.
+
+override_dh_auto_test:
+	# No test suite.
+
+override_dh_auto_install:
+	dh_auto_install -- PREFIX=/usr

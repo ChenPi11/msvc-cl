@@ -1,0 +1,174 @@
+<!--
+***********************************************************************************************
+Microsoft.Cpp.Default.props  (Linux port)
+
+Linux-native replacement for the MSVC file of the same name.  It keeps the same role:
+it is imported by a .vcxproj before the per-configuration property groups, imports
+Microsoft.Common.props, establishes defaults, and provides the usual import hooks.
+
+Based on the Microsoft.Cpp.Default.props shipped with Visual Studio
+(Copyright (C) Microsoft Corporation. All rights reserved).
+
+This port deliberately contains no references to:
+  * the Windows registry or the Visual Studio installation layout;
+  * the Windows SDK, UCRT, MSVC runtime or redistributable directories;
+  * Microsoft.Build.CPPTasks.* assemblies;
+  * Windows application types (Windows Store, UWP, ...).
+
+The compiler is an MSVC-compatible cl driver that must be available in PATH.
+It uses the host Linux headers and libraries, so this file does not define
+IncludePath/LibraryPath entries pointing at the UCRT or MSVC.
+
+Supported configuration:
+  Platform               x64  (Win32, x86 and AnyCPU are aliased to x64)
+  DefaultPlatformToolset LinuxCl
+  Tools                  cl (compiler/linker), ar (librarian)
+***********************************************************************************************
+-->
+
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003" TreatAsLocalProperty="Platform">
+
+  <!--
+    VCTargetsPath is normally supplied on the command line:
+      msbuild project.vcxproj /p:VCTargetsPath=/path/to/this/directory/
+    Default it to the directory containing this file so that the remaining paths
+    still resolve when the project imports this file directly.
+  -->
+  <PropertyGroup>
+    <VCTargetsPath Condition="'$(VCTargetsPath)' == ''">$(MSBuildThisFileDirectory)</VCTargetsPath>
+    <VCTargetsPathActual>$(VCTargetsPath)</VCTargetsPathActual>
+    <CurrentVCTargetsPath>$(VCTargetsPath)</CurrentVCTargetsPath>
+
+    <!-- Normalized copy used by the imports below. -->
+    <_LinuxVCTargetsPath>$([System.String]::Copy('$(VCTargetsPath)').Replace('\', '/'))</_LinuxVCTargetsPath>
+    <_LinuxVCTargetsPath Condition="!HasTrailingSlash('$(_LinuxVCTargetsPath)')">$(_LinuxVCTargetsPath)/</_LinuxVCTargetsPath>
+  </PropertyGroup>
+
+  <!--
+    Microsoft.Common.props is supplied by the installed MSBuild.  Try the normal
+    MSBuildExtensionsPath layout first, then the layouts used by Mono xbuild and
+    the dotnet SDK (both expose a "Current" directory).
+  -->
+  <PropertyGroup>
+    <_LinuxMicrosoftCommonProps>$(MSBuildExtensionsPath)/$(MSBuildToolsVersion)/Microsoft.Common.props</_LinuxMicrosoftCommonProps>
+    <_LinuxMicrosoftCommonProps Condition="!Exists('$(_LinuxMicrosoftCommonProps)')">$(MSBuildExtensionsPath)/Current/Microsoft.Common.props</_LinuxMicrosoftCommonProps>
+    <_LinuxMicrosoftCommonProps Condition="!Exists('$(_LinuxMicrosoftCommonProps)')">$(MSBuildExtensionsPath)/Microsoft.Common.props</_LinuxMicrosoftCommonProps>
+    <_LinuxMicrosoftCommonProps Condition="!Exists('$(_LinuxMicrosoftCommonProps)')">$(MSBuildBinPath)/Microsoft.Common.props</_LinuxMicrosoftCommonProps>
+  </PropertyGroup>
+
+  <Import Project="$(_LinuxMicrosoftCommonProps)" Condition="Exists('$(_LinuxMicrosoftCommonProps)')" />
+
+  <!-- Optional customization point, equivalent to the Windows ImportBefore folder. -->
+  <Import Condition="Exists('$(_LinuxVCTargetsPath)ImportBefore/Default')" Project="$(_LinuxVCTargetsPath)ImportBefore/Default/*.props" />
+
+  <PropertyGroup>
+    <!--
+      cl targets the host x86-64 ELF ABI.  Keep the originally requested platform
+      in Platform_Actual, but normalize every Windows/x86 spelling to x64.
+    -->
+    <Platform_Actual Condition="'$(Platform_Actual)' == ''">$(Platform)</Platform_Actual>
+    <Platform Condition="'$(Platform)' == ''">x64</Platform>
+    <Platform Condition="'$(Platform)' == 'x86' or '$(Platform)' == 'Win32' or '$(Platform)' == 'Any CPU' or '$(Platform)' == 'AnyCPU'">x64</Platform>
+    <_DefaultPlatform Condition="'$(_DefaultPlatform)' == ''">x64</_DefaultPlatform>
+
+    <PlatformShortName Condition="'$(PlatformShortName)' == ''">x64</PlatformShortName>
+    <PlatformArchitecture Condition="'$(PlatformArchitecture)' == ''">64</PlatformArchitecture>
+    <PlatformTarget Condition="'$(PlatformTarget)' == ''">x64</PlatformTarget>
+
+    <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
+    <ConfigurationType Condition="'$(ConfigurationType)' == ''">Application</ConfigurationType>
+
+    <UseDebugLibraries Condition="'$(UseDebugLibraries)' == '' and '$(Configuration)' == 'Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(UseDebugLibraries)' == ''">false</UseDebugLibraries>
+
+    <WholeProgramOptimization Condition="'$(WholeProgramOptimization)' == ''">false</WholeProgramOptimization>
+    <CharacterSet Condition="'$(CharacterSet)' == ''">NotSet</CharacterSet>
+    <CLRSupport Condition="'$(CLRSupport)' == ''">false</CLRSupport>
+    <EnableUnitySupport Condition="'$(EnableUnitySupport)' == ''">false</EnableUnitySupport>
+    <EnableASAN Condition="'$(EnableASAN)' == ''">false</EnableASAN>
+    <EnableFuzzer Condition="'$(EnableFuzzer)' == ''">false</EnableFuzzer>
+    <MultiToolTask Condition="'$(MultiToolTask)' == ''">false</MultiToolTask>
+  </PropertyGroup>
+
+  <!--
+    Import the platform defaults when present.  This tree does not need a
+    Platforms/x64/Platform.Default.props file, but keeping the hook makes it
+    possible to add platform-specific settings later.
+  -->
+  <PropertyGroup>
+    <_RelativePlatformFolder>Platforms/$(Platform)/</_RelativePlatformFolder>
+    <_PlatformDefaultProps>$(_LinuxVCTargetsPath)$(_RelativePlatformFolder)Platform.Default.props</_PlatformDefaultProps>
+    <_PlatformDefaultPropsFound Condition="Exists('$(_PlatformDefaultProps)')">true</_PlatformDefaultPropsFound>
+  </PropertyGroup>
+
+  <Import Condition="'$(_PlatformDefaultPropsFound)' == 'true'" Project="$(_PlatformDefaultProps)" />
+
+  <!-- The Linux toolset is the only toolset provided by this tree. -->
+  <PropertyGroup>
+    <DefaultPlatformToolset Condition="'$(DefaultPlatformToolset)' == ''">LinuxCl</DefaultPlatformToolset>
+    <!-- Fallback for projects that do not set PlatformToolset in a Configuration group. -->
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">$(DefaultPlatformToolset)</PlatformToolset>
+  </PropertyGroup>
+
+  <!--
+    Tool executables.  The *ToolPath properties are intentionally left empty so
+    MSBuild resolves the tools from PATH.  cl is the MSVC-compatible wrapper in
+    this repository's bin directory; ar comes from binutils.
+  -->
+  <PropertyGroup>
+    <CLToolExe Condition="'$(CLToolExe)' == ''">cl</CLToolExe>
+    <CXXToolExe Condition="'$(CXXToolExe)' == ''">cl</CXXToolExe>
+    <LinkToolExe Condition="'$(LinkToolExe)' == ''">cl</LinkToolExe>
+    <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
+  </PropertyGroup>
+
+  <!-- Project identity and path defaults, using Linux path separators. -->
+  <PropertyGroup>
+    <LangID Condition="'$(LangID)' == ''">1033</LangID>
+    <ProjectName Condition="'$(ProjectName)' == ''">$(MSBuildProjectName)</ProjectName>
+    <TargetName Condition="'$(TargetName)' == '' and '$(AssemblyName)' != ''">$(AssemblyName)</TargetName>
+    <TargetName Condition="'$(TargetName)' == ''">$(ProjectName)</TargetName>
+    <ProjectFileName Condition="'$(ProjectFileName)' == ''">$(MSBuildProjectFile)</ProjectFileName>
+    <ProjectExt Condition="'$(ProjectExt)' == ''">$(MSBuildProjectExtension)</ProjectExt>
+
+    <ProjectDir Condition="'$(ProjectDir)' == ''">$(MSBuildProjectDirectory)/</ProjectDir>
+    <ProjectPath Condition="'$(ProjectPath)' == ''">$(ProjectDir)$(ProjectFileName)</ProjectPath>
+    <PlatformName Condition="'$(PlatformName)' == ''">$(Platform)</PlatformName>
+    <SolutionDir Condition="'$(SolutionDir)' == ''">$(ProjectDir)</SolutionDir>
+    <UserRootDir Condition="'$(UserRootDir)' == '' and '$(HOME)' != ''">$(HOME)/.local/share/msbuild/v4.0</UserRootDir>
+  </PropertyGroup>
+
+  <!--
+    Linux output layout.  It does not depend on $(SolutionDir), which is empty
+    for single-project command-line builds.
+  -->
+  <PropertyGroup>
+    <OutDir Condition="'$(OutDir)' == ''">$(ProjectDir)bin/$(Platform)/$(Configuration)/</OutDir>
+    <OutDir Condition="!HasTrailingSlash('$(OutDir)')">$(OutDir)/</OutDir>
+    <IntDir Condition="'$(IntDir)' == ''">$(ProjectDir)obj/$(Platform)/$(Configuration)/</IntDir>
+    <IntDir Condition="!HasTrailingSlash('$(IntDir)')">$(IntDir)/</IntDir>
+  </PropertyGroup>
+
+  <!--
+    TargetExt, TargetPath, LinkCompiled and LibCompiled depend on
+    ConfigurationType, which a .vcxproj sets *after* importing this file.  They
+    are established by Microsoft.Cpp.props, exactly as in the Windows layout.
+  -->
+
+  <ItemDefinitionGroup>
+    <BuildLog>
+      <Path>$(IntDir)$(MSBuildProjectName).log</Path>
+    </BuildLog>
+  </ItemDefinitionGroup>
+
+  <!-- Optional customization points, equivalent to the Windows ImportAfter folder. -->
+  <Import Condition="Exists('$(_LinuxVCTargetsPath)ImportAfter/Default')" Project="$(_LinuxVCTargetsPath)ImportAfter/Default/*.props" />
+  <Import Condition="Exists('$(ForceImportAfterCppDefaultProps)')" Project="$(ForceImportAfterCppDefaultProps)" />
+
+  <ItemGroup>
+    <AutoImportDirectory Include="$(_LinuxVCTargetsPath)ImportBefore/Default;$(_LinuxVCTargetsPath)ImportAfter/Default">
+      <Pattern>*.props</Pattern>
+    </AutoImportDirectory>
+  </ItemGroup>
+
+</Project>

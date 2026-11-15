@@ -1,0 +1,7 @@
+# Debian quilt build files.
+debian/.debhelper
+debian/debhelper-build-stamp
+debian/files
+debian/*.log
+debian/msvc.substvars
+debian/msvc

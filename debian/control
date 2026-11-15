@@ -1,0 +1,22 @@
+Source: msvc-cl
+Section: devel
+Priority: optional
+Maintainer: ChenPi11 <wushengwuxi-msctinoulk@outlook.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: msvc-cl
+Architecture: all
+Depends: ${misc:Depends}, binutils, clang
+Suggests: cmd, mono-devel | dotnet-sdk-8.0
+Description: MSVC-compatible C/C++ toolchain for MSBuild on Linux
+ This package provides Linux-native replacements for the MSBuild files that
+ Visual Studio installs for C++ projects: Microsoft.Cpp.Default.props,
+ Microsoft.Cpp.props and Microsoft.Cpp.targets.  Together with the cl wrapper
+ around clang-cl they let .vcxproj projects build with mono msbuild or dotnet
+ msbuild.
+ .
+ Point VCTargetsPath at /usr/share/msvc/ to use them, for example:
+ .
+   msbuild project.vcxproj /p:VCTargetsPath=/usr/share/msvc/
