@@ -38,6 +38,10 @@ array only accepts file names without directories:
   a trailing slash.
 - `cl` is bash and must stay executable. It must not depend on anything beyond
   bash, coreutils, sed and clang.
+- Build events (`PreBuildEvent`, `PreLinkEvent`, `PostBuildEvent`) run through
+  `CmdExe` (default `cmd`) using a generated batch file in `IntDir`. Do not
+  replace this with a direct `Exec`: MSBuild's `Exec` uses `/bin/sh` on Linux
+  and would consume cmd quotes and `%variables%`.
 - Do not commit build artifacts (`src/`, `pkg/`, `*.pkg.tar.zst`, `.deb`,
   `bin/`, `obj/`).
 
@@ -69,7 +73,10 @@ test -x bin/x64/Debug/hello.exe
 ```
 
 Both builders must succeed. Also check `Clean` and a `StaticLibrary`
-(`ConfigurationType` → `.a`, uses `ar`) when touching related code.
+(`ConfigurationType` → `.a`, uses `ar`) when touching related code. When
+touching build events, add a `PreBuildEvent`/`PostBuildEvent` containing quotes,
+`%variables%` and redirection, and verify both the command output and the
+generated `obj/x64/Debug/<project>.Pre*.cmd` batch files under both builders.
 
 Packaging checks:
 
@@ -87,5 +94,8 @@ to work around it.
 
 - Developed against mono `msbuild` 6.12 and dotnet SDK 10 on Arch Linux.
 - `cl` requires `clang`; static libraries require `ar` from `binutils`.
+- Build events require a `cmd.exe`-compatible `cmd` on `PATH` (`cmd-git` on the
+  development machine). Do not use the `.exe` suffix with mono `msbuild`: its
+  `Exec` runs such names through `mono`, which cannot load them.
 - The wrapper prints its final command line when `CL_WRAPPER_VERBOSE=1`, which
   is usually the fastest way to debug a failing invocation.

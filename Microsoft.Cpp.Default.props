@@ -22,7 +22,7 @@ IncludePath/LibraryPath entries pointing at the UCRT or MSVC.
 Supported configuration:
   Platform               x64  (Win32, x86 and AnyCPU are aliased to x64)
   DefaultPlatformToolset LinuxCl
-  Tools                  cl (compiler/linker), ar (librarian)
+  Tools                  cl (compiler/linker), ar (librarian), cmd (build events)
 ***********************************************************************************************
 -->
 
@@ -113,13 +113,15 @@ Supported configuration:
   <!--
     Tool executables.  The *ToolPath properties are intentionally left empty so
     MSBuild resolves the tools from PATH.  cl is the MSVC-compatible wrapper in
-    this repository's bin directory; ar comes from binutils.
+    this repository, ar comes from binutils and cmd runs build-event commands
+    (see Microsoft.Cpp.targets).
   -->
   <PropertyGroup>
     <CLToolExe Condition="'$(CLToolExe)' == ''">cl</CLToolExe>
     <CXXToolExe Condition="'$(CXXToolExe)' == ''">cl</CXXToolExe>
     <LinkToolExe Condition="'$(LinkToolExe)' == ''">cl</LinkToolExe>
     <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
+    <CmdExe Condition="'$(CmdExe)' == ''">cmd</CmdExe>
   </PropertyGroup>
 
   <!-- Project identity and path defaults, using Linux path separators. -->

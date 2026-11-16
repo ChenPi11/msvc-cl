@@ -32,6 +32,7 @@ Linux 上没有任何程序会设置它，因此需要手动指向安装目录�
 - `clang`（需要 cl 驱动，即 clang-cl 模式）
 - `binutils`（静态库使用 `ar`）
 - mono `msbuild` 或 `dotnet msbuild`
+- 项目使用构建事件时，需要 `cmd.exe` 兼容的 `cmd` 命令
 - 从源码安装时需要 `make`
 
 C++ 项目还需要 C++ 标准库和头文件（多数发行版上是 `g++`；`cl` 包装脚本在
@@ -116,6 +117,19 @@ export VCTargetsPath=/usr/share/msvc/
 `obj/x64/<Configuration>/`。`Application` 生成 `.exe`，`DynamicLibrary` 生成
 `.dll`，`StaticLibrary` 生成 `.a`；前两者虽然沿用 MSVC 的扩展名，实际是 ELF
 文件。
+
+## 构建事件
+
+`PreBuildEvent`、`PreLinkEvent`、`PostBuildEvent` 的命令使用 Windows `cmd`
+语法。在 Linux 上会先写入 `IntDir` 下的批处理文件（`<项目>.PreBuildEvent.cmd`
+等），再以 `cmd /c "<批处理文件>"` 执行，因此引号、`%变量%`、`&`、`|` 和重定向
+由 `cmd` 解释，而不是 MSBuild `Exec` 在 Linux 上使用的 `/bin/sh`。`Clean` 会
+连同 `IntDir` 一起删除这些批处理文件。
+
+`cmd` 必须已安装并在 `PATH` 中；Arch 包将其列为可选依赖。可通过 `CmdExe`
+属性换成其他解释器，但不要带 `.exe` 后缀：mono `msbuild` 会把 `.exe` 名称交给
+mono 执行。注意 `CustomBuild` 和 `CustomBuildStep` 的命令仍走 MSBuild 的
+`Exec`，在 Linux 上即 `/bin/sh`。
 
 ## 已支持
 

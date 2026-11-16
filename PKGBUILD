@@ -9,9 +9,9 @@ url='https://unlicense.org/'
 license=('Unlicense')
 depends=('binutils' 'clang')
 optdepends=(
-  'gcc: C++ standard library and headers'
   'mono-msbuild: mono msbuild support'
   'dotnet-sdk: dotnet msbuild support'
+  'cmd: Port of Windows command-line tools to Unix'
 )
 source=(
   'cl'

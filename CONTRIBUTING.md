@@ -27,6 +27,9 @@ At least one MSBuild implementation:
 - mono `msbuild` (package `mono-msbuild`)
 - `dotnet msbuild` (dotnet SDK)
 
+Projects with build events also need a `cmd.exe`-compatible `cmd` on `PATH`
+(`cmd-git` on Arch).
+
 Packaging tools are optional: `pacman`/`makepkg` on Arch, and `dpkg-dev` plus
 `debhelper` on Debian.
 
@@ -50,8 +53,9 @@ VCTargetsPath=/path/to/msvc/ dotnet msbuild hello.vcxproj /nologo /v:m /p:Config
 ```
 
 Also test the areas you touched: `Rebuild`, `Clean`, a `StaticLibrary`
-(`ConfigurationType` produces `.a` through `ar`), precompiled headers, or
-project references.
+(`ConfigurationType` produces `.a` through `ar`), precompiled headers, project
+references, or build events (commands run through `cmd`; check the generated
+`IntDir/*.cmd` files and their output).
 
 Packaging changes should be verified with:
 

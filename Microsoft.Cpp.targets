@@ -29,6 +29,10 @@ The compiler, linker and librarian are the tools named by CLToolExe/LinkToolExe/
 from Microsoft.Cpp.Default.props.  They are resolved from PATH.  cl is the MSVC-compatible
 wrapper in this repository; ar comes from binutils.
 
+PreBuildEvent, PreLinkEvent and PostBuildEvent use cmd syntax.  They are written to a
+batch file in IntDir and run with CmdExe (cmd by default), because Exec's own shell on
+Linux is /bin/sh and would consume quotes and %variables%.
+
 Incremental compilation is based on source, header and project timestamps.  Header changes
 rebuild every translation unit that participates in the project, which is coarser than the
 MSVC file tracker but requires no tlog database.
@@ -587,13 +591,36 @@ MSVC file tracker but requires no tlog database.
   <!-- *******************************************************************************************
        Build events and custom build steps
        ******************************************************************************************* -->
+  <!--
+    Build-event commands use Windows cmd syntax.  Write them to a batch file in
+    IntDir and run that with cmd, so cmd rather than the /bin/sh used by Exec on
+    Linux interprets quotes and %variables%.  Clean removes IntDir, and with it
+    these files.
+  -->
+  <PropertyGroup>
+    <_CmdBatchDirectory>$(IntDir)</_CmdBatchDirectory>
+    <_CmdBatchPrefix>$(_CmdBatchDirectory)$(MSBuildProjectName).</_CmdBatchPrefix>
+    <_PreBuildEventBatchFile>$(_CmdBatchPrefix)PreBuildEvent.cmd</_PreBuildEventBatchFile>
+    <_PreLinkEventBatchFile>$(_CmdBatchPrefix)PreLinkEvent.cmd</_PreLinkEventBatchFile>
+    <_PostBuildEventBatchFile>$(_CmdBatchPrefix)PostBuildEvent.cmd</_PostBuildEventBatchFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <_CmdBatchPreamble Include="@echo off" />
+  </ItemGroup>
+
   <Target Name="PreBuildEvent" Condition="'$(PreBuildEventUseInBuild)' != 'false'">
     <PropertyGroup>
       <_PreBuildEventCommand>%(PreBuildEvent.Command)</_PreBuildEventCommand>
       <_PreBuildEventCommand Condition="'$(_PreBuildEventCommand)' == ''">$(PreBuildEventCommand)</_PreBuildEventCommand>
     </PropertyGroup>
     <Message Text="%(PreBuildEvent.Message)" Condition="'%(PreBuildEvent.Message)' != '' and '$(_PreBuildEventCommand)' != ''" Importance="high" />
-    <Exec Command="$(_PreBuildEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreBuildEventCommand)' != ''" />
+    <ItemGroup Condition="'$(_PreBuildEventCommand)' != ''">
+      <_PreBuildEventBatchLine Include="$([MSBuild]::Escape('$(_PreBuildEventCommand)$(_BuildSuffix)'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PreBuildEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PreBuildEventBatchLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PreBuildEventCommand)' != ''" />
+    <Exec Command="$(CmdExe) /c &quot;$(_PreBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreBuildEventCommand)' != ''" />
   </Target>
 
   <Target Name="PreLinkEvent" Condition="'$(PreLinkEventUseInBuild)' != 'false'">
@@ -602,7 +629,12 @@ MSVC file tracker but requires no tlog database.
       <_PreLinkEventCommand Condition="'$(_PreLinkEventCommand)' == ''">$(PreLinkEventCommand)</_PreLinkEventCommand>
     </PropertyGroup>
     <Message Text="%(PreLinkEvent.Message)" Condition="'%(PreLinkEvent.Message)' != '' and '$(_PreLinkEventCommand)' != ''" Importance="high" />
-    <Exec Command="$(_PreLinkEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreLinkEventCommand)' != ''" />
+    <ItemGroup Condition="'$(_PreLinkEventCommand)' != ''">
+      <_PreLinkEventBatchLine Include="$([MSBuild]::Escape('$(_PreLinkEventCommand)$(_BuildSuffix)'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PreLinkEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PreLinkEventBatchLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PreLinkEventCommand)' != ''" />
+    <Exec Command="$(CmdExe) /c &quot;$(_PreLinkEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreLinkEventCommand)' != ''" />
   </Target>
 
   <Target Name="PostBuildEvent" Condition="'$(PostBuildEventUseInBuild)' != 'false'">
@@ -611,7 +643,12 @@ MSVC file tracker but requires no tlog database.
       <_PostBuildEventCommand Condition="'$(_PostBuildEventCommand)' == ''">$(PostBuildEventCommand)</_PostBuildEventCommand>
     </PropertyGroup>
     <Message Text="%(PostBuildEvent.Message)" Condition="'%(PostBuildEvent.Message)' != '' and '$(_PostBuildEventCommand)' != ''" Importance="high" />
-    <Exec Command="$(_PostBuildEventCommand)$(_BuildSuffix)" WorkingDirectory="$(ProjectDir)" Condition="'$(_PostBuildEventCommand)' != ''" />
+    <ItemGroup Condition="'$(_PostBuildEventCommand)' != ''">
+      <_PostBuildEventBatchLine Include="$([MSBuild]::Escape('$(_PostBuildEventCommand)$(_BuildSuffix)'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_PostBuildEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PostBuildEventBatchLine)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PostBuildEventCommand)' != ''" />
+    <Exec Command="$(CmdExe) /c &quot;$(_PostBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PostBuildEventCommand)' != ''" />
   </Target>
 
   <Target Name="CustomBuild"

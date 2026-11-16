@@ -33,6 +33,7 @@ installed MSBuild (mono `xbuild/Current` or the dotnet SDK directory).
 - `clang`, with the cl driver (clang-cl mode)
 - `binutils` (`ar` for static libraries)
 - mono `msbuild` or `dotnet msbuild`
+- a `cmd.exe`-compatible `cmd` command when projects use build events
 - `make` to install from source
 
 C++ projects additionally need a C++ standard library and headers (`g++` on
@@ -117,6 +118,21 @@ By default outputs go to `bin/x64/<Configuration>/` and intermediates to
 `obj/x64/<Configuration>/`. `Application` produces `.exe`, `DynamicLibrary`
 produces `.dll` and `StaticLibrary` produces `.a`; the first two are ELF files
 despite the MSVC-style names.
+
+## Build events
+
+`PreBuildEvent`, `PreLinkEvent` and `PostBuildEvent` commands are written in
+Windows `cmd` syntax. On Linux they are saved to a batch file under `IntDir`
+(`<project>.PreBuildEvent.cmd`, …) and executed as `cmd /c "<batch file>"`, so
+quotes, `%variables%`, `&`, `|` and redirection are interpreted by `cmd` instead
+of the `/bin/sh` that MSBuild's `Exec` task uses. `Clean` removes the batch
+files together with `IntDir`.
+
+`cmd` must be installed and on `PATH`; the Arch package lists it as an optional
+dependency. Set the `CmdExe` property to use a different interpreter, but keep
+the name without the `.exe` suffix: mono `msbuild` hands `.exe` names to mono.
+`CustomBuild` and `CustomBuildStep` commands still run through MSBuild's
+`Exec`, i.e. `/bin/sh` on Linux.
 
 ## Supported
 
