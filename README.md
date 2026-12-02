@@ -163,7 +163,9 @@ understood and the output uses the host ELF ABI.
 `cl` is a thin bash wrapper that runs `clang --driver-mode=cl` with the target
 set to the host triple. It adds the GNU driver's default include and library
 search paths, which the cl driver does not add by itself, moves existing files
-after `/link` in front of it, and links `libstdc++` when present.
+after `/link` in front of it, links `libstdc++` when present, and translates
+`/DLL` to a shared-library link (`-Xlinker -shared`), which the cl driver would
+otherwise ignore on ELF and link an executable instead.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

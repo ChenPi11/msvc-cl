@@ -516,10 +516,6 @@ MSVC file tracker but requires no tlog database.
       <_LinkDependencyFiles Include="@(_LinkDependencies)" Condition="'%(Extension)' != ''" />
 
       <_ProjectRefDll Include="@(_ResolvedProjectReferencePaths)" Condition="'%(Extension)' == '.dll'" />
-      <_ProjectRefLibDirRaw Include="@(_ProjectRefDll->'%(RootDir)%(Directory)')" />
-      <_ProjectRefLibDir Include="@(_ProjectRefLibDirRaw->Distinct())" />
-      <_ProjectRefLibNameRaw Include="@(_ProjectRefDll->'-l:%(Filename)%(Extension)')" />
-      <_ProjectRefLibName Include="@(_ProjectRefLibNameRaw->Distinct())" />
     </ItemGroup>
   </Target>
 
@@ -538,8 +534,6 @@ MSVC file tracker but requires no tlog database.
       <_LinkCmd Condition="'%(Link.IgnoreAllDefaultLibraries)' == 'true'">$(_LinkCmd) /NODEFAULTLIB</_LinkCmd>
       <_LinkCmd Condition="'%(Link.ForceSymbolReferences)' != ''">$(_LinkCmd) /INCLUDE:"$([System.String]::Copy('%(Link.ForceSymbolReferences)').Trim(';').Replace(';', '" /INCLUDE:"'))"</_LinkCmd>
       <_LinkCmd Condition="'%(Link.AdditionalLibraryDirectories)' != ''">$(_LinkCmd) /LIBPATH:"$([System.String]::Copy('%(Link.AdditionalLibraryDirectories)').Replace('\', '/').Trim(';').Trim(';').Replace(';', '" /LIBPATH:"'))"</_LinkCmd>
-      <_LinkCmd Condition="'@(_ProjectRefLibDir)' != ''">$(_LinkCmd) @(_ProjectRefLibDir->'-L&quot;%(Identity)&quot;', ' ')</_LinkCmd>
-      <_LinkCmd Condition="'@(_ProjectRefLibName)' != ''">$(_LinkCmd) @(_ProjectRefLibName->'&quot;%(Identity)&quot;', ' ')</_LinkCmd>
 
       <_AnyASAN Condition="'$(EnableASAN)' == 'true' or '@(ClCompile->AnyHaveMetadataValue('EnableASAN', 'true'))' == 'true'">true</_AnyASAN>
       <_AnyFuzzer Condition="'$(EnableFuzzer)' == 'true' or '@(ClCompile->AnyHaveMetadataValue('EnableFuzzer', 'true'))' == 'true'">true</_AnyFuzzer>
@@ -550,6 +544,11 @@ MSVC file tracker but requires no tlog database.
 
       <_LinkCmd Condition="'%(Link.AdditionalOptions)' != ''">$(_LinkCmd) $([System.String]::Copy('%(Link.AdditionalOptions)').Trim(';').Replace(';', ' '))</_LinkCmd>
       <_LinkDependencyText>@(_LinkDependencies->'&quot;%(Identity)&quot;', ' ')</_LinkDependencyText>
+      <!-- clang-cl drops -L and -l: options that follow /link on ELF targets, so a
+           project reference DLL cannot be named with those switches.  Its path is
+           passed as a file instead; cl moves existing files after /link in front of
+           it, where the driver treats them as linker inputs. -->
+      <_ProjectRefDllText>@(_ProjectRefDll->'&quot;%(Identity)&quot;', ' ')</_ProjectRefDllText>
     </PropertyGroup>
 
     <ItemGroup>
@@ -564,7 +563,7 @@ MSVC file tracker but requires no tlog database.
            Text="Link: no input files for $(TargetPath)." />
 
     <Message Importance="high" Text="$(TargetPath)" />
-    <Exec Command="$(_LinkCmd) $(_RealLinkInputText) $(_LinkDependencyText)"
+    <Exec Command="$(_LinkCmd) $(_RealLinkInputText) $(_LinkDependencyText) $(_ProjectRefDllText)"
           WorkingDirectory="$(ProjectDir)" />
   </Target>
 

@@ -14,6 +14,13 @@
 # does not treat files placed after /link as compiler inputs.  The /link marker
 # is kept for the linker options, but existing files are moved in front of it.
 #
+# /DLL is a link.exe switch.  On ELF targets the cl driver ignores it and links
+# an executable, so it is translated to "-Xlinker -shared" here.
+#
+# For the same reason the cl driver compiles for PIE on ELF, which emits
+# local-exec TLS relocations (R_X86_64_TPOFF32) that a shared object cannot
+# contain.  clang-cl ignores -fPIC, so it is forwarded as /clang:-fPIC.
+#
 # MSVC-only switches that clang-cl ignores on ELF targets (/GL, /Od, /MP, ...)
 # would otherwise emit -Wunused-command-line-argument for every file, so that
 # warning is disabled.
@@ -40,7 +47,11 @@ inputs=()
 link_options=()
 saw_link=0
 in_link=0
+dll=0
 for arg in "$@"; do
+    case "${arg,,}" in
+        /dll) dll=1; continue ;;
+    esac
     if [[ $arg == /link || $arg == /LINK ]]; then
         in_link=1
         saw_link=1
@@ -95,6 +106,11 @@ if (( has_source )); then
 fi
 
 if (( ! compile_only )); then
+    # /DLL does not reach the ELF linker as a shared-library request.
+    if (( dll )); then
+        suffix+=(-Xlinker -shared)
+    fi
+
     # Default library directories, as printed by the GNU driver.
     while IFS= read -r dir; do
         [[ -n $dir ]] || continue
@@ -110,7 +126,7 @@ if (( ! compile_only )); then
     fi
 fi
 
-cmd=("$clang" --driver-mode=cl --target="$target" -Wno-unused-command-line-argument "${prefix[@]}" "${inputs[@]}" "${suffix[@]}")
+cmd=("$clang" -fms-extensions --driver-mode=cl --target="$target" -Wno-unused-command-line-argument /clang:-fPIC "${prefix[@]}" "${inputs[@]}" "${suffix[@]}")
 if (( saw_link )); then
     cmd+=(/link "${link_options[@]}")
 fi
