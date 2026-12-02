@@ -12,5 +12,7 @@ all:
 
 install:
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(DATADIR)
-	install -m 755 cl $(DESTDIR)$(BINDIR)/cl
+	install -m 755 cl.exe $(DESTDIR)$(BINDIR)/cl.exe
+	ln -sfn cl.exe $(DESTDIR)$(BINDIR)/cl
+	ln -sfn cl.exe $(DESTDIR)$(BINDIR)/link.exe
 	install -m 644 $(CPP_FILES) $(DESTDIR)$(DATADIR)

@@ -112,14 +112,14 @@ Supported configuration:
 
   <!--
     Tool executables.  The *ToolPath properties are intentionally left empty so
-    MSBuild resolves the tools from PATH.  cl is the MSVC-compatible wrapper in
-    this repository, ar comes from binutils and cmd runs build-event commands
-    (see Microsoft.Cpp.targets).
+    MSBuild resolves the tools from PATH.  cl.exe is the MSVC-compatible wrapper
+    in this repository and link.exe is a symlink to it used for linking; ar comes
+    from binutils and cmd runs build-event commands (see Microsoft.Cpp.targets).
   -->
   <PropertyGroup>
-    <CLToolExe Condition="'$(CLToolExe)' == ''">cl</CLToolExe>
-    <CXXToolExe Condition="'$(CXXToolExe)' == ''">cl</CXXToolExe>
-    <LinkToolExe Condition="'$(LinkToolExe)' == ''">cl</LinkToolExe>
+    <CLToolExe Condition="'$(CLToolExe)' == ''">cl.exe</CLToolExe>
+    <CXXToolExe Condition="'$(CXXToolExe)' == ''">cl.exe</CXXToolExe>
+    <LinkToolExe Condition="'$(LinkToolExe)' == ''">link.exe</LinkToolExe>
     <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
     <CmdExe Condition="'$(CmdExe)' == ''">cmd</CmdExe>
   </PropertyGroup>

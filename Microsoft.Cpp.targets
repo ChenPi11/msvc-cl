@@ -26,8 +26,9 @@ Windows-only behavior removed:
   * design-time and NuGet/vcpkg integration.
 
 The compiler, linker and librarian are the tools named by CLToolExe/LinkToolExe/LibToolExe
-from Microsoft.Cpp.Default.props.  They are resolved from PATH.  cl is the MSVC-compatible
-wrapper in this repository; ar comes from binutils.
+from Microsoft.Cpp.Default.props.  They are resolved from PATH.  cl.exe is the MSVC-compatible
+wrapper in this repository, link.exe is a symlink to it for the link step, and ar comes
+from binutils.
 
 PreBuildEvent, PreLinkEvent and PostBuildEvent use cmd syntax.  They are written to a
 batch file in IntDir and run with CmdExe (cmd by default), because Exec's own shell on
@@ -85,8 +86,8 @@ MSVC file tracker but requires no tlog database.
 
   <!-- Tool paths: empty *ToolPath means "resolve from PATH". -->
   <PropertyGroup>
-    <CLToolExe Condition="'$(CLToolExe)' == ''">cl</CLToolExe>
-    <LinkToolExe Condition="'$(LinkToolExe)' == ''">cl</LinkToolExe>
+    <CLToolExe Condition="'$(CLToolExe)' == ''">cl.exe</CLToolExe>
+    <LinkToolExe Condition="'$(LinkToolExe)' == ''">link.exe</LinkToolExe>
     <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
     <CLToolPath Condition="'$(CLToolPath)' != '' and !HasTrailingSlash('$(CLToolPath)')">$(CLToolPath)/</CLToolPath>
     <LinkToolPath Condition="'$(LinkToolPath)' != '' and !HasTrailingSlash('$(LinkToolPath)')">$(LinkToolPath)/</LinkToolPath>
@@ -94,6 +95,10 @@ MSVC file tracker but requires no tlog database.
     <_CLTool>$(CLToolPath)$(CLToolExe)</_CLTool>
     <_LinkTool>$(LinkToolPath)$(LinkToolExe)</_LinkTool>
     <_LibTool>$(LibToolPath)$(LibToolExe)</_LibTool>
+    <!-- mono msbuild runs any command whose name ends in .exe through "mono",
+         which cannot load a shell script.  env keeps the first command word
+         free of that suffix; it is unset for dotnet and full MSBuild. -->
+    <_ExecPrefix Condition="'$(MSBuildRuntimeType)' == 'Mono'">env</_ExecPrefix>
   </PropertyGroup>
 
   <!-- Standard step lists.  Projects may append to these before importing this file. -->
@@ -382,7 +387,7 @@ MSVC file tracker but requires no tlog database.
     <Message Importance="high" Text="%(_ClCompileOrdered.Identity)" Condition="'%(_ClCompileOrdered.ExcludedFromBuild)' != 'true'" />
 
     <PropertyGroup>
-      <_ClCmd>"$(_CLTool)" /nologo /c /Fo"%(_ClCompileOrdered.ObjectFile)"</_ClCmd>
+      <_ClCmd>$(_ExecPrefix) "$(_CLTool)" /nologo /c /Fo"%(_ClCompileOrdered.ObjectFile)"</_ClCmd>
 
       <!-- Language selection; keep this next to the source name. -->
       <_ClCmd Condition="'%(_ClCompileOrdered.CompileAs)' == 'CompileAsC'">$(_ClCmd) /TC</_ClCmd>
@@ -526,7 +531,7 @@ MSVC file tracker but requires no tlog database.
           Outputs="$(TargetPath)">
 
     <PropertyGroup>
-      <_LinkCmd>"$(_LinkTool)" /nologo /Fe"$(TargetPath)" /link</_LinkCmd>
+      <_LinkCmd>$(_ExecPrefix) "$(_LinkTool)" /nologo /Fe"$(TargetPath)" /link</_LinkCmd>
       <_LinkCmd Condition="'$(ConfigurationType)' == 'DynamicLibrary'">$(_LinkCmd) /DLL</_LinkCmd>
       <_LinkCmd Condition="'%(Link.GenerateDebugInformation)' == 'true'">$(_LinkCmd) /DEBUG</_LinkCmd>
       <_LinkCmd Condition="'%(Link.LinkTimeCodeGeneration)' != '' or '$(WholeProgramOptimization)' == 'true'">$(_LinkCmd) /LTCG</_LinkCmd>

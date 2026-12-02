@@ -14,7 +14,7 @@ optdepends=(
   'cmd: Port of Windows command-line tools to Unix'
 )
 source=(
-  'cl'
+  'cl.exe'
   'profile.sh'
   'Makefile'
   'Microsoft.Cpp.Default.props'
