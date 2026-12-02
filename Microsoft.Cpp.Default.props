@@ -121,7 +121,7 @@ Supported configuration:
     <CXXToolExe Condition="'$(CXXToolExe)' == ''">cl.exe</CXXToolExe>
     <LinkToolExe Condition="'$(LinkToolExe)' == ''">link.exe</LinkToolExe>
     <LibToolExe Condition="'$(LibToolExe)' == ''">ar</LibToolExe>
-    <CmdExe Condition="'$(CmdExe)' == ''">cmd</CmdExe>
+    <CmdExe Condition="'$(CmdExe)' == ''">cmd.exe</CmdExe>
   </PropertyGroup>
 
   <!-- Project identity and path defaults, using Linux path separators. -->

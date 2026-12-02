@@ -1,0 +1,5 @@
+bin/
+obj/
+pre.txt
+prelink.txt
+post.txt

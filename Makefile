@@ -16,3 +16,6 @@ install:
 	ln -sfn cl.exe $(DESTDIR)$(BINDIR)/cl
 	ln -sfn cl.exe $(DESTDIR)$(BINDIR)/link.exe
 	install -m 644 $(CPP_FILES) $(DESTDIR)$(DATADIR)
+
+check:
+	cd tests && $(MAKE) check

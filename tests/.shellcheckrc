@@ -1,0 +1,3 @@
+# ShellCheck needs to follow libtest.sh to know the variables the test scripts
+# inherit from it.  The files are in this repository, so allow external sources.
+external-sources=true

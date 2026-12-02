@@ -624,7 +624,7 @@ MSVC file tracker but requires no tlog database.
     </ItemGroup>
     <WriteLinesToFile File="$(_PreBuildEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PreBuildEventBatchLine)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PreBuildEventCommand)' != ''" />
-    <Exec Command="$(CmdExe) /c &quot;$(_PreBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreBuildEventCommand)' != ''" />
+    <Exec Command="$(_ExecPrefix) $(CmdExe) /c &quot;$(_PreBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreBuildEventCommand)' != ''" />
   </Target>
 
   <Target Name="PreLinkEvent" Condition="'$(PreLinkEventUseInBuild)' != 'false'">
@@ -638,7 +638,7 @@ MSVC file tracker but requires no tlog database.
     </ItemGroup>
     <WriteLinesToFile File="$(_PreLinkEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PreLinkEventBatchLine)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PreLinkEventCommand)' != ''" />
-    <Exec Command="$(CmdExe) /c &quot;$(_PreLinkEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreLinkEventCommand)' != ''" />
+    <Exec Command="$(_ExecPrefix) $(CmdExe) /c &quot;$(_PreLinkEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PreLinkEventCommand)' != ''" />
   </Target>
 
   <Target Name="PostBuildEvent" Condition="'$(PostBuildEventUseInBuild)' != 'false'">
@@ -652,7 +652,7 @@ MSVC file tracker but requires no tlog database.
     </ItemGroup>
     <WriteLinesToFile File="$(_PostBuildEventBatchFile)" Lines="@(_CmdBatchPreamble);@(_PostBuildEventBatchLine)"
                       Overwrite="true" WriteOnlyWhenDifferent="true" Condition="'$(_PostBuildEventCommand)' != ''" />
-    <Exec Command="$(CmdExe) /c &quot;$(_PostBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PostBuildEventCommand)' != ''" />
+    <Exec Command="$(_ExecPrefix) $(CmdExe) /c &quot;$(_PostBuildEventBatchFile)&quot;" WorkingDirectory="$(ProjectDir)" Condition="'$(_PostBuildEventCommand)' != ''" />
   </Target>
 
   <Target Name="CustomBuild"
