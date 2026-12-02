@@ -3,5 +3,11 @@ debian/.debhelper
 debian/debhelper-build-stamp
 debian/files
 debian/*.log
-debian/msvc.substvars
-debian/msvc
+debian/msvc-cl.substvars
+debian/msvc-cl
+*.deb
+
+# Arch Linux build files.
+pkg/
+src/
+*.pkg.tar.*

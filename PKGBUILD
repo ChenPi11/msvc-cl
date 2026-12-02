@@ -15,6 +15,7 @@ optdepends=(
 )
 source=(
   'cl'
+  'profile.sh'
   'Makefile'
   'Microsoft.Cpp.Default.props'
   'Microsoft.Cpp.props'
@@ -26,8 +27,10 @@ sha256sums=(
   'SKIP'
   'SKIP'
   'SKIP'
+  'SKIP'
 )
 
 package() {
   make install DESTDIR="$pkgdir" PREFIX=/usr
+  install -Dm755 "$srcdir/profile.sh" "$pkgdir/etc/profile.d/msvc-cl.sh"
 }
